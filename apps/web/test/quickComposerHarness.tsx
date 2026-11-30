@@ -7,7 +7,6 @@ import {
   type ProjectId,
   type RuntimeMode,
   type ThreadId,
-  WS_METHODS,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
@@ -91,8 +90,7 @@ interface LaunchInput {
 
 /**
  * Accepts every new-thread launch, or holds each until `release` or `fail`, until disposed.
- * `launched` records each request. The project has no t3.json, so a send need not wait for its
- * workspace default.
+ * `launched` records each request.
  */
 export function answerLaunches(options?: {
   readonly hold?: boolean;
@@ -124,23 +122,11 @@ export function answerLaunches(options?: {
       ),
     );
   });
-  const projectFile = answerRpc(WS_METHODS.projectsReadFile, () =>
-    Effect.succeed({
-      relativePath: "t3.json",
-      contents: "",
-      byteLength: 0,
-      truncated: false,
-      exists: false,
-    }),
-  );
   return {
     launched,
     release: () => settle("accept"),
     fail: () => settle("fail"),
-    [Symbol.dispose]: () => {
-      answer[Symbol.dispose]();
-      projectFile[Symbol.dispose]();
-    },
+    [Symbol.dispose]: () => answer[Symbol.dispose](),
   };
 }
 

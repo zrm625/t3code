@@ -18,6 +18,7 @@ import {
   RuntimeRequestId,
   ServerConfig,
   ThreadId,
+  T3_PROJECT_FILE_NAME,
   TurnItemId,
   WS_METHODS,
   WsRpcGroup,
@@ -33,6 +34,7 @@ import {
   type OrchestrationV2ThreadShell,
   type OrchestrationV2ThreadStreamItem,
   type OrchestrationV2TurnItem,
+  type ProjectReadFileInput,
   type TerminalMetadataStreamEvent,
   type ResolvedKeybindingsConfig,
 } from "@t3tools/contracts";
@@ -554,6 +556,16 @@ const handlers: Record<string, (input: never) => unknown> = {
         if (vcsStatusSubscriber === queue) vcsStatusSubscriber = null;
       };
     }),
+  [WS_METHODS.projectsReadFile]: (input: ProjectReadFileInput) =>
+    input.allowMissing && input.relativePath === T3_PROJECT_FILE_NAME
+      ? Effect.succeed({
+          relativePath: input.relativePath,
+          contents: "",
+          byteLength: 0,
+          truncated: false,
+          exists: false,
+        })
+      : Effect.never,
   [WS_METHODS.subscribeServerConfig]: () =>
     subscribe([{ version: 1 as const, type: "snapshot" as const, config: serverConfig() }]),
 };
@@ -576,6 +588,7 @@ const session: EnvironmentConnectionLease["session"] = {
   ready: Effect.void,
   probe: Effect.void,
   inboundFrames: Effect.succeed(0),
+  awaitingReply: Effect.succeed(false),
   closed: Effect.never,
 };
 

@@ -75,6 +75,41 @@ describe("T3 Code MCP plugin", () => {
     });
   });
 
+  it("keeps thread tool settings when the plugin supplies T3's tools", () => {
+    const session = {
+      ...mcpSession,
+      tools: {
+        servers: [
+          {
+            name: "docs",
+            transport: { type: "http" as const, url: "https://docs.example/mcp", headers: [] },
+          },
+        ],
+        disabledSkills: ["some-skill"],
+        fingerprint: "docs",
+      },
+    };
+    const { config } = codexThreadRuntimeParams({
+      threadId: session.threadId,
+      mcpSession: session,
+      usePluginMcp: true,
+    });
+    expect(Object.keys(config).filter((key) => key.startsWith("mcp_servers."))).toEqual([
+      "mcp_servers.docs",
+    ]);
+    expect(config.skills).toEqual({ config: [{ name: "some-skill", enabled: false }] });
+
+    const overrides = claudeMcpQueryOverrides({
+      mcpSession: session,
+      readOnlySandbox: false,
+      usePluginMcp: true,
+    });
+    expect(overrides.mcpServers).toEqual({
+      docs: { type: "http", url: "https://docs.example/mcp", headers: {} },
+    });
+    expect(overrides.sdkSettings).toEqual({ skillOverrides: { "some-skill": "off" } });
+  });
+
   it.effect("detects the plugin Claude Code enables and honors T3CODE_MCP_PLUGIN", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
