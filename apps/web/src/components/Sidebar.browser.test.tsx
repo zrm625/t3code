@@ -207,24 +207,15 @@ describe("sidebar project folder new thread", () => {
   });
 });
 
-function isolateSidebarDraftsAndSettings(): Disposable {
-  const drafts = useComposerDraftStore.getState();
-  const settings = getClientSettings();
-  useComposerDraftStore.setState(useComposerDraftStore.getInitialState(), true);
-  __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
-  return {
-    [Symbol.dispose]: () => {
-      useComposerDraftStore.setState(drafts, true);
-      __setClientSettingsForTests(settings);
-    },
-  };
-}
-
 // regression: #38623 unsent drafts are listed above threads but mod+1..9 skipped them
 describe("sidebar numbered jumps", () => {
   it("numbers the unsent draft at the top before the threads below it", async () => {
-    using _state = isolateSidebarDraftsAndSettings();
-    const draftStore = useComposerDraftStore.getState();
+    const initial = useComposerDraftStore.getState();
+    using stack = new DisposableStack();
+    stack.defer(() => useComposerDraftStore.setState(initial, true));
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
     using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
     const web = project("web");
     vi.mocked(useProjects).mockReturnValue([web]);
@@ -242,11 +233,11 @@ describe("sidebar numbered jumps", () => {
       routeThreadRef: threadRef,
     });
     const draftId = DraftId.make("unsent-draft");
-    draftStore.setProjectDraftThreadId(scopeProjectRef(web.environmentId, web.id), draftId, {
+    initial.setProjectDraftThreadId(scopeProjectRef(web.environmentId, web.id), draftId, {
       threadId: ThreadId.make("unsent-draft-thread"),
       createdAt: "2026-01-02T00:00:00.000Z",
     });
-    draftStore.setPrompt(draftId, "Unsent prompt");
+    initial.setPrompt(draftId, "Unsent prompt");
 
     await using screen = await render(
       <SidebarProvider>
@@ -257,13 +248,10 @@ describe("sidebar numbered jumps", () => {
     await expect.element(draftRow).toBeInTheDocument();
     await expect.element(screen.getByText("Thread 0").first()).toBeInTheDocument();
     await userEvent.keyboard("{Control>}");
-    try {
-      await expect.element(screen.getByText("Ctrl+1")).toBeVisible();
-      await expect.element(draftRow.getByText("Ctrl+1")).toBeVisible();
-      await expect.element(screen.getByText("Ctrl+2")).toBeVisible();
-    } finally {
-      await userEvent.keyboard("{/Control}");
-    }
+    await expect.element(screen.getByText("Ctrl+1")).toBeVisible();
+    await expect.element(draftRow.getByText("Ctrl+1")).toBeVisible();
+    await expect.element(screen.getByText("Ctrl+2")).toBeVisible();
+    await userEvent.keyboard("{/Control}");
 
     // Previous thread from the open thread steps up to the draft above it.
     await userEvent.keyboard("{Control>}{Shift>}{BracketLeft}{/Shift}{/Control}");
@@ -343,7 +331,6 @@ describe("sidebar project labels for older records", () => {
 describe("sidebar render isolation", () => {
   // regression: #33100 Cmd+J re-rendered every sidebar row, which took hundreds of ms with many threads
   it("does not re-render thread rows when a quick Mod shortcut opens and focuses the terminal", async () => {
-    using _state = isolateSidebarDraftsAndSettings();
     using stack = new DisposableStack();
     const activeProject = project("active");
     const threads = Array.from({ length: 5 }, (_, index) => threadShell(activeProject.id, index));

@@ -76,7 +76,6 @@ import {
   LinkIcon,
   MessageSquareIcon,
   PaletteIcon,
-  PictureInPicture2Icon,
   RotateCcwIcon,
   SettingsIcon,
   MonitorIcon,
@@ -490,7 +489,6 @@ function OpenCommandPaletteDialog(props: {
     setHighlightedItemValue(null);
   }
   const clientSettings = useClientSettings(selectCommandPaletteClientSettings);
-  const quickComposerEnabled = useClientSettings((settings) => settings.quickComposerEnabled);
   const createProject = useAtomCommand(projectEnvironment.create, {
     reportFailure: false,
   });
@@ -1487,18 +1485,6 @@ function OpenCommandPaletteDialog(props: {
       icon: <MessageSquareDashedIcon className={ITEM_ICON_CLASS} />,
       shortcutCommand: "chat.newWithoutProject",
       run: () => startScratchThread(scratchTargetEnvironmentId),
-    });
-  }
-
-  const quickComposerBridge = window.desktopBridge?.quickComposer;
-  if (quickComposerEnabled && quickComposerBridge) {
-    actionItems.push({
-      kind: "action",
-      value: "action:open-quick-composer",
-      searchTerms: ["quick composer", "pop out", "floating", "composer", "new thread"],
-      title: gt("Open Quick Composer"),
-      icon: <PictureInPicture2Icon className={ITEM_ICON_CLASS} />,
-      run: () => quickComposerBridge.toggle(),
     });
   }
 

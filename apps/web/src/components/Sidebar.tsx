@@ -270,7 +270,6 @@ import { TooltipScrollDismissArea } from "./ui/tooltip";
 import {
   composerDraftHasUserContent,
   DraftId,
-  isSidebarDraftSession,
   useComposerDraftStore,
   usePromotingDraftThreadKeys,
 } from "../composerDraftStore";
@@ -1247,7 +1246,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const visibleDraftSessionCount = useComposerDraftStore((store) => {
     let count = 0;
     for (const [draftKey, session] of Object.entries(store.draftThreadsByThreadKey)) {
-      if (!isSidebarDraftSession(session)) {
+      if (session.promotedTo != null) {
         continue;
       }
       if (

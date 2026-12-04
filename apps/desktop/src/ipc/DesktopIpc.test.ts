@@ -9,23 +9,11 @@ vi.mock("electron", () => ({}));
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as DesktopIpc from "./DesktopIpc.ts";
 
-it.effect("answers trusted app windows' top frames and rejects subframes and guests", () =>
+it.effect("answers only the main window's top frame", () =>
   Effect.gen(function* () {
     const mainFrame = {};
-    const quickComposerMainFrame = {};
     const invoke = new Map<string, DesktopIpc.DesktopIpcHandleListener>();
     const sync = new Map<string, DesktopIpc.DesktopIpcSyncListener>();
-    const mainWindow = {
-      isDestroyed: () => false,
-      webContents: { id: 1, mainFrame },
-    } as unknown as Electron.BrowserWindow;
-    const quickComposerWindow = {
-      isDestroyed: () => false,
-      once: vi.fn(),
-      webContents: { id: 3, mainFrame: quickComposerMainFrame },
-    } as unknown as Electron.BrowserWindow;
-    const untrust = ElectronWindow.trustAuxiliaryAppWindow(quickComposerWindow);
-    yield* Effect.addFinalizer(() => Effect.sync(untrust));
     const ipc = yield* DesktopIpc.DesktopIpc.pipe(
       Effect.provide(
         DesktopIpc.layer({
@@ -36,7 +24,9 @@ it.effect("answers trusted app windows' top frames and rejects subframes and gue
         }).pipe(
           Layer.provide(
             Layer.mock(ElectronWindow.ElectronWindow, {
-              main: Effect.succeedSome(mainWindow),
+              main: Effect.succeedSome({
+                webContents: { id: 1, mainFrame },
+              } as unknown as Electron.BrowserWindow),
             }),
           ),
         ),
@@ -55,8 +45,6 @@ it.effect("answers trusted app windows' top frames and rejects subframes and gue
     const senders = {
       app: { sender: { id: 1 }, senderFrame: mainFrame },
       appSubframe: { sender: { id: 1 }, senderFrame: {} },
-      quickComposer: { sender: { id: 3 }, senderFrame: quickComposerMainFrame },
-      quickComposerSubframe: { sender: { id: 3 }, senderFrame: {} },
       previewGuest: { sender: { id: 2 }, senderFrame: {} },
     };
     const results: Record<string, unknown> = {};
@@ -73,8 +61,6 @@ it.effect("answers trusted app windows' top frames and rejects subframes and gue
     assert.deepEqual(results, {
       app: ["secret", "secret"],
       appSubframe: ["rejected", undefined],
-      quickComposer: ["secret", "secret"],
-      quickComposerSubframe: ["rejected", undefined],
       previewGuest: ["rejected", undefined],
     });
   }),

@@ -18,7 +18,6 @@ import {
   RuntimeRequestId,
   ServerConfig,
   ThreadId,
-  T3_PROJECT_FILE_NAME,
   TurnItemId,
   WS_METHODS,
   WsRpcGroup,
@@ -34,7 +33,6 @@ import {
   type OrchestrationV2ThreadShell,
   type OrchestrationV2ThreadStreamItem,
   type OrchestrationV2TurnItem,
-  type ProjectReadFileInput,
   type TerminalMetadataStreamEvent,
   type ResolvedKeybindingsConfig,
 } from "@t3tools/contracts";
@@ -113,12 +111,10 @@ const decodeServerConfig = Schema.decodeUnknownSync(ServerConfig);
 const makeServerConfig = (
   providers: ReadonlyArray<unknown>,
   supportsIssues = false,
-  environmentId = ENVIRONMENT_ID,
 ): ServerConfig => ({
   ...decodeServerConfig({
     environment: {
       ...descriptor,
-      environmentId,
       capabilities: { ...descriptor.capabilities, issues: supportsIssues },
     },
     auth,
@@ -556,16 +552,6 @@ const handlers: Record<string, (input: never) => unknown> = {
         if (vcsStatusSubscriber === queue) vcsStatusSubscriber = null;
       };
     }),
-  [WS_METHODS.projectsReadFile]: (input: ProjectReadFileInput) =>
-    input.allowMissing && input.relativePath === T3_PROJECT_FILE_NAME
-      ? Effect.succeed({
-          relativePath: input.relativePath,
-          contents: "",
-          byteLength: 0,
-          truncated: false,
-          exists: false,
-        })
-      : Effect.never,
   [WS_METHODS.subscribeServerConfig]: () =>
     subscribe([{ version: 1 as const, type: "snapshot" as const, config: serverConfig() }]),
 };
@@ -599,8 +585,8 @@ export const fakeDriver = {
   ): Effect.Effect<EnvironmentConnectionLease, ConnectionAttemptError, Scope.Scope> =>
     Effect.succeed({
       prepared: {
-        environmentId: baseServerConfig.environment.environmentId,
-        label: baseServerConfig.environment.label,
+        environmentId: ENVIRONMENT_ID,
+        label: descriptor.label,
         httpBaseUrl: window.location.origin,
         socketUrl: window.location.origin.replace(/^http/, "ws"),
         httpAuthorization: null,
@@ -615,50 +601,39 @@ export const fakeDriver = {
 export type FakeDriver = typeof fakeDriver;
 
 const realFetch = globalThis.fetch;
-const encodeDescriptor = Schema.encodeSync(ExecutionEnvironmentDescriptor);
+const encodedDescriptor = Schema.encodeSync(ExecutionEnvironmentDescriptor)(
+  Schema.decodeUnknownSync(ExecutionEnvironmentDescriptor)(descriptor),
+);
 
 /** Serves the environment's HTTP API and these threads until disposed. */
 export function installFakeEnvironment(
   fixtures: ReadonlyArray<FakeThread>,
   options?: {
     readonly acceptCommands?: boolean;
-    readonly environmentId?: EnvironmentId;
     readonly keybindings?: ResolvedKeybindingsConfig;
     readonly extraProjects?: ReadonlyArray<Pick<OrchestrationProjectShell, "id" | "title">>;
     /** Commands left unanswered even when accepting, until `rejectPendingCommand`. */
     readonly holdCommand?: (command: OrchestrationV2Command) => boolean;
     readonly providers?: ReadonlyArray<unknown>;
-    readonly projectSettingsOverrides?: ServerConfig["settings"]["projectSettingsOverrides"];
-    /** Offers scratch sessions; serve the project with `extraProjects` titled after the root. */
-    readonly scratchWorkspaceRoot?: string;
-    /** Serves only `extraProjects`, so an environment can start with none. */
-    readonly omitDefaultProject?: boolean;
   },
 ): Disposable {
   threads = fixtures;
-  const config = makeServerConfig(
-    options?.providers ?? [CODEX_PROVIDER],
-    fixtures.some((thread) => (thread.issues?.length ?? 0) > 0),
-    options?.environmentId,
-  );
-  const encodedDescriptor = encodeDescriptor(config.environment);
   baseServerConfig = {
-    ...config,
-    settings: {
-      ...config.settings,
-      projectSettingsOverrides:
-        options?.projectSettingsOverrides ?? config.settings.projectSettingsOverrides,
-    },
+    ...makeServerConfig(
+      options?.providers ?? [CODEX_PROVIDER],
+      fixtures.some((thread) => (thread.issues?.length ?? 0) > 0),
+    ),
     keybindings: options?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
-    ...(options?.scratchWorkspaceRoot
-      ? { scratchWorkspaceRoot: options.scratchWorkspaceRoot }
-      : {}),
   };
   dispatched = [];
   acceptCommands = options?.acceptCommands === true;
   projects = [
-    ...(options?.omitDefaultProject ? [] : [project]),
-    ...(options?.extraProjects ?? []).map(projectShellOf),
+    project,
+    ...(options?.extraProjects ?? []).map((extra) => ({
+      ...project,
+      ...extra,
+      workspaceRoot: `/workspace/${extra.title}`,
+    })),
   ];
   holdCommand = options?.holdCommand ?? (() => false);
   globalThis.fetch = async (input, init) => {
@@ -690,34 +665,6 @@ export function installFakeEnvironment(
       pendingDispatches = [];
       pendingAssetUrls = [];
     },
-  };
-}
-
-function projectShellOf(
-  extra: Pick<OrchestrationProjectShell, "id" | "title">,
-): OrchestrationProjectShell {
-  return { ...project, ...extra, workspaceRoot: `/workspace/${extra.title}` };
-}
-
-/** Adds a project, as the server does when one is created after the app connected. */
-export async function emitProject(
-  extra: Pick<OrchestrationProjectShell, "id" | "title">,
-): Promise<void> {
-  if (shellSubscriber === null) throw new Error("No shell subscription");
-  const shell = projectShellOf(extra);
-  projects = [...projects, shell];
-  sequence += 1;
-  await Effect.runPromise(
-    Queue.offer(shellSubscriber, { kind: "project.updated", sequence, project: shell }),
-  );
-}
-
-/** The server's reply to launching a new thread, which has no runs yet. */
-export function launchResult(threadId: ThreadId) {
-  return {
-    threadId,
-    projection: projectionOf({ id: threadId, title: "New thread", runs: [], items: [] }),
-    resumed: false,
   };
 }
 

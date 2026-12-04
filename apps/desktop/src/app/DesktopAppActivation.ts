@@ -9,9 +9,8 @@ import * as NodePath from "node:path";
 
 import {
   DESKTOP_APP_ACTIVATION_PROTOCOL_VERSION,
+  DesktopAppActivationRequest,
   type DesktopAppActivationResponse,
-  DesktopAppControlRequest,
-  type DesktopAppControlResponse,
 } from "@t3tools/contracts";
 import { resolveDesktopAppControlAddress } from "@t3tools/shared/desktopAppControl";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -27,7 +26,6 @@ import type * as Electron from "electron";
 
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import { DESKTOP_APP_ACTIVATION_REQUEST_CHANNEL } from "../ipc/channels.ts";
-import * as DesktopQuickComposer from "../quickComposer/DesktopQuickComposer.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
 import { DesktopAppActivationBroker } from "./DesktopAppActivationBroker.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
@@ -35,7 +33,7 @@ import { makeComponentLogger } from "./DesktopObservability.ts";
 
 const MAX_REQUEST_BYTES = 64 * 1024;
 const REQUEST_TIMEOUT_MS = 15_000;
-const isDesktopAppControlRequest = Schema.is(DesktopAppControlRequest);
+const isDesktopAppActivationRequest = Schema.is(DesktopAppActivationRequest);
 
 export class DesktopAppActivationStartError extends Schema.TaggedError<DesktopAppActivationStartError>()(
   "DesktopAppActivationStartError",
@@ -111,7 +109,7 @@ export async function startDesktopAppControlServer(input: {
   readonly address: string;
   readonly directory: string | null;
   readonly userId: number | undefined;
-  readonly handle: (request: DesktopAppControlRequest) => Promise<DesktopAppControlResponse>;
+  readonly handle: (request: DesktopAppActivationRequest) => Promise<DesktopAppActivationResponse>;
   readonly cancel: (requestId: string) => void;
   readonly onReclaimError: (error: unknown) => void;
 }): Promise<RunningControlServer> {
@@ -126,7 +124,7 @@ export async function startDesktopAppControlServer(input: {
 
     socket.setTimeout(5_000, () => socket.destroy());
 
-    const finish = (response: DesktopAppControlResponse) => {
+    const finish = (response: DesktopAppActivationResponse) => {
       responseSent = true;
       if (!socket.destroyed) socket.end(`${JSON.stringify(response)}\n`);
     };
@@ -153,7 +151,7 @@ export async function startDesktopAppControlServer(input: {
         return;
       }
 
-      if (!isDesktopAppControlRequest(parsed)) {
+      if (!isDesktopAppActivationRequest(parsed)) {
         pipe(
           requestIdFromUnknown(parsed),
           (requestId) => invalidResponse(requestId, "The desktop app request is invalid."),
@@ -301,7 +299,6 @@ export const make = Effect.gen(function* () {
   const desktopEnvironment = yield* DesktopEnvironment.DesktopEnvironment;
   const desktopWindow = yield* DesktopWindow.DesktopWindow;
   const electronWindow = yield* ElectronWindow.ElectronWindow;
-  const quickComposer = yield* Effect.serviceOption(DesktopQuickComposer.DesktopQuickComposer);
   const path = yield* Path.Path;
   const userId = yield* HostProcess.UserId;
   const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
@@ -333,69 +330,30 @@ export const make = Effect.gen(function* () {
     broker.clearRenderer();
   };
 
-  const initializeShortcuts = Option.match(quickComposer, {
-    onNone: () => Effect.void,
-    onSome: (composer) => composer.initialize,
-  });
-  const startServer = Effect.acquireRelease(
-    Effect.tryPromise({
-      try: () =>
-        startDesktopAppControlServer({
-          ...address,
-          userId,
-          handle: async (request) => {
-            if (request.type === "quick-composer") {
-              if (Option.isNone(quickComposer)) {
-                return {
-                  version: DESKTOP_APP_ACTIVATION_PROTOCOL_VERSION,
-                  requestId: request.requestId,
-                  ok: false,
-                  code: "quick-composer-disabled",
-                  message: "Quick Composer is not available in this desktop session.",
-                } satisfies DesktopAppControlResponse;
-              }
-              const toggled = await runPromise(
-                quickComposer.value.toggle({
-                  activationToken: request.activationToken,
-                }),
-              );
-              if (!toggled) {
-                return {
-                  version: DESKTOP_APP_ACTIVATION_PROTOCOL_VERSION,
-                  requestId: request.requestId,
-                  ok: false,
-                  code: "quick-composer-disabled",
-                  message: "Quick Composer is disabled. Enable it in Settings → Quick Composer.",
-                } satisfies DesktopAppControlResponse;
-              }
-              return {
-                version: DESKTOP_APP_ACTIVATION_PROTOCOL_VERSION,
-                requestId: request.requestId,
-                ok: true,
-                type: "quick-composer",
-              } satisfies DesktopAppControlResponse;
-            }
-            return broker.request(request);
-          },
-          cancel: (requestId) => broker.cancel(requestId),
-          onReclaimError: (cause) =>
-            void runPromise(
-              logWarning("failed to restore the desktop app control socket", { cause }),
-            ),
-        }),
-      catch: (cause) => new DesktopAppActivationStartError({ address: address.address, cause }),
-    }),
-    (server) =>
-      Effect.promise(() => server.close()).pipe(
-        Effect.catchCause((cause) =>
-          logWarning("failed to close the desktop app control socket", { cause }),
-        ),
-        Effect.ensuring(Effect.sync(() => broker.close())),
-      ),
-  ).pipe(Effect.asVoid);
-
   return DesktopAppActivation.of({
-    start: initializeShortcuts.pipe(Effect.andThen(startServer)),
+    start: Effect.acquireRelease(
+      Effect.tryPromise({
+        try: () =>
+          startDesktopAppControlServer({
+            ...address,
+            userId,
+            handle: (request) => broker.request(request),
+            cancel: (requestId) => broker.cancel(requestId),
+            onReclaimError: (cause) =>
+              void runPromise(
+                logWarning("failed to restore the desktop app control socket", { cause }),
+              ),
+          }),
+        catch: (cause) => new DesktopAppActivationStartError({ address: address.address, cause }),
+      }),
+      (server) =>
+        Effect.promise(() => server.close()).pipe(
+          Effect.catchCause((cause) =>
+            logWarning("failed to close the desktop app control socket", { cause }),
+          ),
+          Effect.ensuring(Effect.sync(() => broker.close())),
+        ),
+    ).pipe(Effect.asVoid),
     setRendererReady: Effect.fn("DesktopAppActivation.setRendererReady")(function* (ready) {
       if (!ready) {
         clearRegisteredRenderer();

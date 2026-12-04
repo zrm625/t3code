@@ -14,7 +14,6 @@ import { msg } from "gt-i18n";
 
 import {
   type DatabaseMigrationProgress,
-  type DesktopQuickComposerOpenThreadInput,
   type DesktopSnapShotEvent,
   DEFAULT_CLIENT_SETTINGS,
 } from "@t3tools/contracts";
@@ -32,7 +31,6 @@ import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import {
   MENU_ACTION_CHANNEL,
-  QUICK_COMPOSER_OPEN_THREAD_CHANNEL,
   QUIT_SHORTCUT_CHANNEL,
   SNAP_SHOT_EVENT_CHANNEL,
   TRACKPAD_SCROLL_BEGIN_CHANNEL,
@@ -52,7 +50,7 @@ import { m } from "../i18n/messages.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
 import { makeQuitShortcutHandler } from "./QuitHold.ts";
 import { copyContextMenuImage } from "./ContextMenuImage.ts";
-import { acquireTrustedAppRemoteRequestHeaderPolicy } from "./RemoteRequestHeaders.ts";
+import { installMainWindowRemoteRequestHeaderPolicy } from "./RemoteRequestHeaders.ts";
 import { resolveSpellCheckerLanguages } from "./SpellCheckerLanguages.ts";
 
 const TITLEBAR_HEIGHT = 40;
@@ -157,15 +155,6 @@ export class DesktopWindow extends Context.Service<
     readonly syncAppearance: Effect.Effect<void>;
   }
 >()("@t3tools/desktop/window/DesktopWindow") {}
-
-export class DesktopThreadNavigation extends Context.Service<
-  DesktopThreadNavigation,
-  {
-    readonly open: (
-      input: DesktopQuickComposerOpenThreadInput,
-    ) => Effect.Effect<void, DesktopWindowError>;
-  }
->()("@t3tools/desktop/window/DesktopWindow/DesktopThreadNavigation") {}
 
 const { logInfo: logWindowInfo, logWarning: logWindowWarning } =
   makeComponentLogger("desktop-window");
@@ -405,7 +394,7 @@ function bindFirstRevealTrigger(
 }
 
 /** @public */
-const make = Effect.gen(function* () {
+export const make = Effect.gen(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const desktopState = yield* DesktopState.DesktopState;
   const assets = yield* DesktopAssets.DesktopAssets;
@@ -433,6 +422,7 @@ const make = Effect.gen(function* () {
     Effect.suspend(() => pendingMainReveals.get(window) ?? electronWindow.reveal(window)),
   );
   let flushMainWindowBounds: Effect.Effect<void> = Effect.void;
+  let remoteRequestHeaderOwner: Electron.BrowserWindow | null = null;
 
   const dismissConnectingSplash = Effect.gen(function* () {
     const splash = yield* Ref.getAndSet(splashWindowRef, Option.none());
@@ -1082,13 +1072,14 @@ const make = Effect.gen(function* () {
       void runPromise(revealWhenReady);
     });
 
-    // Desktop IPC only answers trusted app windows, so register main before its renderer can call in.
+    // Desktop IPC only answers the main window, so register it before its renderer can call in.
     yield* electronWindow.setMain(window);
-    const releaseRemoteRequestHeaders = acquireTrustedAppRemoteRequestHeaderPolicy(
+    remoteRequestHeaderOwner = window;
+    const detachRemoteRequestHeaders = installMainWindowRemoteRequestHeaderPolicy(
       window.webContents.session,
-      window.webContents.id,
       {
         desktopOrigin: getDesktopOrigin(environment.isDevelopment),
+        mainWebContentsId: window.webContents.id,
         clerkFrontendApiHostname: DesktopClerk.desktopClerkFrontendApiHostname,
         devServerOrigin: Option.getOrUndefined(
           Option.map(environment.devServerUrl, (url) => url.origin),
@@ -1105,7 +1096,10 @@ const make = Effect.gen(function* () {
       if (!backendHasStarted) mainClosedDuringStartup = true;
       clearDevelopmentLoadRetry();
       clearBoundsPersist();
-      releaseRemoteRequestHeaders();
+      if (remoteRequestHeaderOwner === window) {
+        remoteRequestHeaderOwner = null;
+        detachRemoteRequestHeaders();
+      }
       void runPromise(electronWindow.clearMain(Option.some(window)));
     });
 
@@ -1249,7 +1243,7 @@ const make = Effect.gen(function* () {
     yield* dispatch;
   });
 
-  const desktopWindow = DesktopWindow.of({
+  return DesktopWindow.of({
     createMain: createMain.pipe(Effect.flatMap(requireWindow)),
     ensureMain: ensureMain.pipe(Effect.flatMap(requireWindow)),
     revealOrCreateMain,
@@ -1332,17 +1326,6 @@ const make = Effect.gen(function* () {
       );
     }).pipe(Effect.withSpan("desktop.window.syncAppearance")),
   });
-  return Context.make(DesktopWindow, desktopWindow).pipe(
-    Context.add(DesktopThreadNavigation, {
-      open: Effect.fn("desktop.window.openThread")(function* (input) {
-        yield* Effect.annotateCurrentSpan({
-          environmentId: input.environmentId,
-          threadId: input.threadId,
-        });
-        yield* dispatchRendererEvent(QUICK_COMPOSER_OPEN_THREAD_CHANNEL, input);
-      }),
-    }),
-  );
 });
 
-export const layer = Layer.effectContext(make);
+export const layer = Layer.effect(DesktopWindow, make);

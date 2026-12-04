@@ -1,34 +1,13 @@
-import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import {
-  DEFAULT_SERVER_SETTINGS,
-  type ScopedProjectRef,
-  type ServerConfig,
-  type T3ProjectFile,
-} from "@t3tools/contracts";
-import { resolveNewThreadEnvMode, resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import type { ScopedProjectRef } from "@t3tools/contracts";
 import { flushSync } from "react-dom";
 
-import {
-  type DraftId,
-  type DraftSessionState,
-  type DraftThreadEnvMode,
-  useComposerDraftStore,
-} from "../composerDraftStore";
-import { appAtomRegistry } from "../rpc/atomRegistry";
-import { readProject, readThreadShells } from "../state/entities";
-import { readUnloadedThreadCount } from "../state/olderSettledShelf";
-import { environmentSummaries } from "../state/presentation";
-import { environmentServerConfigsAtom } from "../state/server";
-import { resolveNewDraftStartFromOrigin } from "./chatThreadActions";
-import { peekT3ProjectFile, readT3ProjectFile } from "./t3ProjectFileDefaults";
-import { newThreadId } from "./utils";
+import { type DraftId, type DraftSessionState, useComposerDraftStore } from "../composerDraftStore";
 
 type DraftWorkspaceDefault = Pick<DraftSessionState, "envMode" | "startFromOrigin">;
 
 interface PendingWorkspaceDefault {
   readonly projectRef: ScopedProjectRef;
   readonly workspace: DraftWorkspaceDefault;
-  readonly threadId: DraftSessionState["threadId"] | undefined;
   readonly openedManual: boolean;
   readonly settled: Promise<void>;
 }
@@ -53,7 +32,6 @@ function acceptsWorkspaceDefault(
 ): draft is DraftSessionState {
   return (
     isInProject(draft, pending.projectRef) &&
-    draft.threadId === pending.threadId &&
     draft.envMode === pending.workspace.envMode &&
     !draft.workspaceExplicit &&
     draft.worktreePath === null &&
@@ -132,108 +110,11 @@ export function trackPendingWorkspaceDefault(
     .finally(() => {
       if (pendingDefaults.get(draftId) === pending) pendingDefaults.delete(draftId);
     });
-  const draft = getDraftSession(draftId);
   const pending = {
     projectRef,
-    threadId: draft?.threadId,
     workspace,
-    openedManual: draft?.environmentSelection === "manual",
+    openedManual: getDraftSession(draftId)?.environmentSelection === "manual",
     settled,
   };
   pendingDefaults.set(draftId, pending);
-}
-
-export function resolveDraftWorkspaceDefaults(
-  projectRef: ScopedProjectRef,
-  project: EnvironmentProject | undefined,
-  environmentConfig: ServerConfig | undefined,
-) {
-  const serverSettings = environmentConfig?.settings ?? DEFAULT_SERVER_SETTINGS;
-  const projectSettings = resolveProjectSettings(serverSettings, project?.id ?? null, project);
-  const envModeFor = (projectFile: T3ProjectFile | null) =>
-    resolveNewThreadEnvMode({
-      projectSettings: resolveProjectSettings(
-        serverSettings,
-        project?.id ?? null,
-        project,
-        projectFile,
-      ),
-      workspaceRoot: project?.workspaceRoot ?? null,
-      newProjectsRoot: environmentConfig?.newProjectsRoot,
-      projectHasThreads:
-        readThreadShells().some(
-          (thread) =>
-            thread.environmentId === projectRef.environmentId &&
-            thread.projectId === projectRef.projectId,
-        ) ||
-        readUnloadedThreadCount(
-          [{ environmentId: projectRef.environmentId, id: projectRef.projectId }],
-          [],
-        ) > 0,
-    });
-  const startFromOriginFor = (envMode: DraftThreadEnvMode) =>
-    resolveNewDraftStartFromOrigin({
-      envMode,
-      newWorktreesStartFromOrigin: projectSettings.settings.newWorktreesStartFromOrigin,
-    });
-
-  // Environment queries wait for a connection, so an offline machine's file is never read.
-  const consultProjectFile =
-    project !== undefined &&
-    projectSettings.settings.defaultThreadEnvMode === null &&
-    appAtomRegistry
-      .get(environmentSummaries.connectedEnvironmentIdsAtom)
-      .includes(project.environmentId);
-  const projectFileRead = consultProjectFile
-    ? readT3ProjectFile(project.environmentId, project.workspaceRoot)
-    : null;
-  const cachedProjectFile = consultProjectFile
-    ? peekT3ProjectFile(project.environmentId, project.workspaceRoot)
-    : null;
-  const envMode = envModeFor(cachedProjectFile ?? null);
-  const startFromOrigin = startFromOriginFor(envMode);
-
-  const applyProjectFile = (draftId: DraftId) => {
-    pendingDefaults.delete(draftId);
-    if (cachedProjectFile !== undefined || projectFileRead === null) return;
-    trackPendingWorkspaceDefault(
-      draftId,
-      projectRef,
-      { envMode, startFromOrigin },
-      projectFileRead.then((projectFile) => {
-        const envMode = envModeFor(projectFile);
-        return { envMode, startFromOrigin: startFromOriginFor(envMode) };
-      }),
-    );
-  };
-  return {
-    envMode,
-    startFromOrigin,
-    runtimeMode: projectSettings.settings.defaultRuntimeMode,
-    applyProjectFile,
-  };
-}
-
-export function setStandaloneDraftProject(draftId: DraftId, projectRef: ScopedProjectRef): void {
-  const { getDraftSession, setStandaloneDraftThread } = useComposerDraftStore.getState();
-  const draft = getDraftSession(draftId);
-  if (draft?.environmentId === projectRef.environmentId && draft.projectId === projectRef.projectId)
-    return;
-
-  const config = appAtomRegistry.get(environmentServerConfigsAtom).get(projectRef.environmentId);
-  const { envMode, startFromOrigin, runtimeMode, applyProjectFile } = resolveDraftWorkspaceDefaults(
-    projectRef,
-    readProject(projectRef) ?? undefined,
-    config,
-  );
-  setStandaloneDraftThread(draftId, projectRef, {
-    // The slot's draft id is not a server thread id; a new slot reserves one of its own.
-    ...(draft === null ? { threadId: newThreadId() } : {}),
-    envMode,
-    startFromOrigin,
-    runtimeMode,
-    environmentSelection: "auto",
-    workspaceExplicit: false,
-  });
-  applyProjectFile(draftId);
 }
