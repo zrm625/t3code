@@ -7,10 +7,11 @@ import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import { MCP_NATIVE_THREAD_HEADER } from "@t3tools/provider-core/server/mcpSession";
 import { discardResponseBody, responsePayloads } from "@t3tools/shared/mcpResponsePayloads";
 
 import {
+  MCP_DIRECT_TOOLS_HEADER,
+  MCP_NATIVE_THREAD_HEADER,
   MCP_TOOL_EXPOSURE_HEADER,
   type McpToolExposureMode,
   parseMcpToolExposureMode,
@@ -81,6 +82,7 @@ export interface AcpMcpStdioBridgeOptions {
   readonly endpoint: string;
   readonly authorization: string;
   readonly toolExposure?: McpToolExposureMode | undefined;
+  readonly directTools?: boolean;
   readonly input: NodeJS.ReadableStream;
   readonly output: { write(chunk: string): unknown };
   readonly fetchImplementation?: (url: string, init?: RequestInit) => Promise<Response>;
@@ -282,6 +284,7 @@ export function runAcpMcpStdioBridge(options: AcpMcpStdioBridgeOptions): Effect.
                 ...(options.toolExposure === undefined
                   ? {}
                   : { [MCP_TOOL_EXPOSURE_HEADER]: options.toolExposure }),
+                ...(options.directTools ? { [MCP_DIRECT_TOOLS_HEADER]: "1" } : {}),
                 ...(sessionId === null ? {} : { "mcp-session-id": sessionId }),
                 ...(protocolVersion === null ? {} : { "mcp-protocol-version": protocolVersion }),
                 ...routingHeaders(envelope),
@@ -452,7 +455,12 @@ export async function runAcpMcpCliFastPath(
     const io = { input: process.stdin, output: process.stdout };
     await Effect.runPromise(
       endpoint && authorization
-        ? runAcpMcpStdioBridge({ endpoint, authorization, ...io })
+        ? runAcpMcpStdioBridge({
+            endpoint,
+            authorization,
+            directTools: process.env.T3_MCP_DIRECT_TOOLS === "1",
+            ...io,
+          })
         : runOfflineMcpStdioBridge(io),
     );
     return;

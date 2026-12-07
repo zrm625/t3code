@@ -45,7 +45,13 @@ describe("T3 Code MCP plugin", () => {
       expect(pluginServer.command).toBe("t3");
       expect(pluginServer.args).toEqual(["mcp-bridge"]);
       expect(pluginServer.env_vars).toEqual([T3_MCP_ENDPOINT_ENV, T3_MCP_AUTHORIZATION_ENV]);
-      expect(without(pluginServer, "command", "args", "env_vars")).toEqual(
+      if (key === "mcp_servers.t3-code-direct") {
+        expect(server).toMatchObject({ http_headers: { "t3-direct-tools": "1" } });
+        expect(pluginServer.env).toEqual({ T3_MCP_DIRECT_TOOLS: "1" });
+      } else {
+        expect(pluginServer.env).toBeUndefined();
+      }
+      expect(without(pluginServer, "command", "args", "env_vars", "env")).toEqual(
         without(server, "url", "http_headers"),
       );
     }

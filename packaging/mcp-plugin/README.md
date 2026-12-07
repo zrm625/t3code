@@ -26,7 +26,8 @@ plugin/policy/claude/managed-settings.json          Example Claude Code admin po
 2. In plugin mode, T3 Code stops adding its MCP servers to the thread (`mcp_servers.t3-code*` on
    Codex, `mcpServers` on Claude Code). It puts a credential in `T3_MCP_ENDPOINT` and
    `T3_MCP_AUTHORIZATION` instead, and the plugin's `t3 mcp-bridge` relays stdio JSON-RPC to
-   T3 Code's loopback `/mcp` endpoint.
+   T3 Code's loopback `/mcp` endpoint. Codex's `t3-code-direct` server sets
+   `T3_MCP_DIRECT_TOOLS=1` so the bridge requests the direct-call tool list.
 3. Identity:
    - **Claude Code** runs one process per thread, so it gets that thread's own credential.
    - **Codex** shares one `app-server` across threads, so it gets one bridge credential for the

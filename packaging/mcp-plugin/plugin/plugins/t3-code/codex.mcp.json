@@ -10,6 +10,7 @@
     "t3-code-direct": {
       "command": "t3",
       "args": ["mcp-bridge"],
+      "env": { "T3_MCP_DIRECT_TOOLS": "1" },
       "env_vars": ["T3_MCP_ENDPOINT", "T3_MCP_AUTHORIZATION"],
       "tool_timeout_sec": 3900,
       "enabled_tools": ["t3_thread_wait", "delegate_task"],
