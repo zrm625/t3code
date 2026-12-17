@@ -21,6 +21,9 @@ export const CODEX_DIRECT_ONLY_T3_TOOL_SET: ReadonlySet<string> = new Set(
   CODEX_DIRECT_ONLY_T3_TOOLS,
 );
 
+/** Set by `t3 mcp-bridge` from a request's `_meta.threadId`: the provider thread calling. */
+export const MCP_NATIVE_THREAD_HEADER = "t3-native-thread-id";
+
 export type McpToolExposureMode = "deferred" | "deferred-proxy";
 
 export function parseMcpToolExposureMode(

@@ -6,17 +6,24 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import { vi } from "vite-plus/test";
 
-import { mcpToolSession, runAcpMcpCliFastPath, runAcpMcpStdioBridge } from "./AcpMcpStdioBridge.ts";
+import {
+  mcpToolSession,
+  runAcpMcpCliFastPath,
+  runAcpMcpStdioBridge,
+  runOfflineMcpStdioBridge,
+} from "./AcpMcpStdioBridge.ts";
 
 function makeHarness(
   responder: (request: Request) => Promise<Response> | Response,
   input = new NodeStream.PassThrough(),
+  directTools = false,
 ) {
   const written: Array<string> = [];
   const requests: Array<{ readonly headers: Headers; readonly body: string }> = [];
   const bridge = runAcpMcpStdioBridge({
     endpoint: "http://127.0.0.1:1/mcp",
     authorization: "Bearer bridge-test",
+    directTools,
     input,
     output: {
       write: (chunk: string) => {
@@ -172,34 +179,46 @@ describe("AcpMcpStdioBridge", () => {
 
   it.effect("forwards requests and replays the session id and protocol version", () =>
     Effect.gen(function* () {
-      const { input, written, requests, bridge } = makeHarness((request) => {
-        const body = JSON.parse(String(requests.at(-1)?.body ?? "{}")) as { id?: number };
-        void request;
-        return new Response(
-          JSON.stringify({
-            jsonrpc: "2.0",
-            id: body.id ?? null,
-            result: body.id === 1 ? { protocolVersion: "2025-06-18" } : { ok: true },
-          }),
-          {
-            status: 200,
-            headers: { "content-type": "application/json", "mcp-session-id": "session-42" },
-          },
-        );
-      });
+      const { input, written, requests, bridge } = makeHarness(
+        (request) => {
+          const body = JSON.parse(String(requests.at(-1)?.body ?? "{}")) as { id?: number };
+          void request;
+          return new Response(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: body.id ?? null,
+              result: body.id === 1 ? { protocolVersion: "2025-06-18" } : { ok: true },
+            }),
+            {
+              status: 200,
+              headers: { "content-type": "application/json", "mcp-session-id": "session-42" },
+            },
+          );
+        },
+        new NodeStream.PassThrough(),
+        true,
+      );
       const fiber = yield* Effect.forkChild(bridge);
 
       input.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize" })}\n`);
       input.write(`${JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" })}\n`);
+      input.write(
+        `${JSON.stringify({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "who", _meta: { threadId: "native-1" } } })}\n`,
+      );
       input.end();
       yield* Fiber.join(fiber);
 
-      expect(written).toHaveLength(2);
+      expect(written).toHaveLength(3);
       expect(JSON.parse(written[0]!)).toMatchObject({ id: 1 });
       expect(JSON.parse(written[1]!)).toMatchObject({ id: 2, result: { ok: true } });
       expect(requests[0]?.headers.get("authorization")).toBe("Bearer bridge-test");
       expect(requests[1]?.headers.get("mcp-session-id")).toBe("session-42");
       expect(requests[1]?.headers.get("mcp-protocol-version")).toBe("2025-06-18");
+      expect(requests[1]?.headers.get("mcp-method")).toBe("tools/list");
+      expect(requests[1]?.headers.get("t3-direct-tools")).toBe("1");
+      expect(requests[1]?.headers.has("t3-native-thread-id")).toBe(false);
+      expect(requests[2]?.headers.get("mcp-name")).toBe("who");
+      expect(requests[2]?.headers.get("t3-native-thread-id")).toBe("native-1");
     }),
   );
 
@@ -327,6 +346,32 @@ describe("AcpMcpStdioBridge", () => {
         id: 3,
         error: { code: -32603 },
       });
+    }),
+  );
+
+  it.effect("answers discovery with no tools when T3 Code did not start the plugin", () =>
+    Effect.gen(function* () {
+      const input = new NodeStream.PassThrough();
+      const written: Array<string> = [];
+      const fiber = yield* Effect.forkChild(
+        runOfflineMcpStdioBridge({ input, output: { write: (chunk) => written.push(chunk) } }),
+      );
+      for (const message of [
+        { id: 1, method: "initialize", params: { protocolVersion: "2026-07-28" } },
+        { id: 2, method: "tools/list" },
+        { method: "notifications/initialized" },
+        { id: 3, method: "tools/call" },
+      ]) {
+        input.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
+      }
+      input.end();
+      yield* Fiber.join(fiber);
+
+      expect(written.map((line) => JSON.parse(line))).toMatchObject([
+        { id: 1, result: { protocolVersion: "2026-07-28" } },
+        { id: 2, result: { tools: [] } },
+        { id: 3, error: { code: -32601 } },
+      ]);
     }),
   );
 

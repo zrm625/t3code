@@ -39,7 +39,11 @@ export async function runCliCommand() {
   } else if (command === "__managed-chatgpt-token") {
     const { runManagedChatGptTokenCli } = await import("./cli/managedChatGptToken.ts");
     await runManagedChatGptTokenCli(process.argv.slice(3));
-  } else if (command === "acp-mcp-bridge" || command === "acp-mcp-call") {
+  } else if (
+    command === "mcp-bridge" ||
+    command === "acp-mcp-bridge" ||
+    command === "acp-mcp-call"
+  ) {
     // Spawned per ACP session and per fallback tool call, so reuse the compiled Effect chunks.
     enableCliCompileCache();
     const { runAcpMcpCliFastPath } = await import("./mcp/AcpMcpStdioBridge.ts");

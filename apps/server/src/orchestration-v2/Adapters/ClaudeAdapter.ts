@@ -267,6 +267,12 @@ import {
 } from "@t3tools/provider-core/server/mcpToolPresentation";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import {
+  CLAUDE_PLUGIN_T3_MCP_TOOL_PREFIX,
+  T3_MCP_AUTHORIZATION_ENV,
+  isClaudeMcpPluginEnabled,
+  withMcpPluginEnvironment,
+} from "../../mcp/mcpPlugin.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import {
   makeProviderFailure,
@@ -2809,14 +2815,17 @@ export function makeClaudeQueryOptions(input: {
               : { ENABLE_TOOL_SEARCH: input.toolSearchOverride }),
           },
         } as ClaudeSdkSettings);
-  const browserInstructions =
-    input.mcpServers !== undefined && input.browserToolsAvailable === true;
-  const deviceInstructions = input.mcpServers !== undefined && input.deviceToolsAvailable === true;
+  // The installed plugin serves T3's tools from the credential in the environment.
+  const hasT3Mcp =
+    input.mcpServers?.[CLAUDE_T3_MCP_SERVER] !== undefined ||
+    input.environment?.[T3_MCP_AUTHORIZATION_ENV] !== undefined;
+  const browserInstructions = hasT3Mcp && input.browserToolsAvailable === true;
+  const deviceInstructions = hasT3Mcp && input.deviceToolsAvailable === true;
   const environment =
     input.claudeInChrome === true && browserInstructions && input.environment !== undefined
       ? { ...input.environment, CLAUDE_CODE_ENABLE_CFC: "1" }
       : input.environment;
-  const agentFeedback = input.mcpServers === undefined ? "off" : (input.agentFeedback ?? "off");
+  const agentFeedback = hasT3Mcp ? (input.agentFeedback ?? "off") : "off";
   const options: ClaudeAgentSdkQueryOptions = {
     model: compiledSelection.apiModelId,
     // T3 names threads; a supplied title skips Claude's redundant naming request.
@@ -2875,7 +2884,7 @@ export function makeClaudeQueryOptions(input: {
           agentFeedback,
           runtimePolicy: { cwd: input.cwd, workspace: input.workspace },
         }) +
-          (input.mcpServers?.[CLAUDE_T3_MCP_SERVER] === undefined
+          (!hasT3Mcp
             ? ""
             : t3CodeOrchestrationInstructions({
                 widgetRouting: input.homeWidgetsAvailable === true,
@@ -3008,10 +3017,14 @@ export const CLAUDE_T3_MCP_TOOL_TIMEOUT_MS = 65 * 60 * 1_000;
 export function claudeMcpQueryOverrides(input: {
   readonly mcpSession: McpProviderSession.McpProviderSessionConfig | undefined;
   readonly readOnlySandbox: boolean;
+  /** The installed `t3-code@t3` plugin serves T3's tools, so the query must not. */
+  readonly usePluginMcp?: boolean;
   readonly allowedTools?: ReadonlyArray<string>;
 }): {
   readonly allowedTools?: ReadonlyArray<string>;
   readonly mcpServers?: ClaudeQueryOptions["mcpServers"];
+  /** The thread credential the plugin's bridge reads from the Claude environment. */
+  readonly pluginMcp?: { readonly endpoint: string; readonly authorizationHeader: string };
   readonly sdkSettings?: ClaudeSdkSettings;
 } {
   const session = input.mcpSession;
@@ -3019,24 +3032,39 @@ export function claudeMcpQueryOverrides(input: {
     return input.allowedTools === undefined ? {} : { allowedTools: input.allowedTools };
   }
   const tools = session.tools ?? McpProviderSession.EMPTY_MCP_PROVIDER_SESSION_TOOLS;
-  const mcpAllowedTools = input.readOnlySandbox
+  const usePluginMcp = input.usePluginMcp === true;
+  const t3Allowlist = input.readOnlySandbox
     ? CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS
     : [CLAUDE_T3_MCP_TOOL_WILDCARD];
+  const mcpAllowedTools = usePluginMcp
+    ? t3Allowlist.map((tool) => tool.replace("mcp__t3-code__", CLAUDE_PLUGIN_T3_MCP_TOOL_PREFIX))
+    : t3Allowlist;
   // The user's servers are not pre-approved: full access already skips the
   // prompt, so an allow rule would only bypass the modes that ask to approve.
-  return {
-    allowedTools: Array.from(new Set([...(input.allowedTools ?? []), ...mcpAllowedTools])),
-    mcpServers: {
-      ...claudeUserMcpServers(tools.servers),
-      [CLAUDE_T3_MCP_SERVER]: {
-        type: "http",
-        url: session.endpoint,
-        headers: {
-          Authorization: session.authorizationHeader,
+  const allowedTools = Array.from(new Set([...(input.allowedTools ?? []), ...mcpAllowedTools]));
+  const userServers = claudeUserMcpServers(tools.servers);
+  const mcpServers = usePluginMcp
+    ? userServers
+    : {
+        ...userServers,
+        [CLAUDE_T3_MCP_SERVER]: {
+          type: "http" as const,
+          url: session.endpoint,
+          headers: { Authorization: session.authorizationHeader },
+          timeout: CLAUDE_T3_MCP_TOOL_TIMEOUT_MS,
         },
-        timeout: CLAUDE_T3_MCP_TOOL_TIMEOUT_MS,
-      },
-    },
+      };
+  return {
+    allowedTools,
+    ...(Object.keys(mcpServers).length === 0 ? {} : { mcpServers }),
+    ...(usePluginMcp
+      ? {
+          pluginMcp: {
+            endpoint: session.endpoint,
+            authorizationHeader: session.authorizationHeader,
+          },
+        }
+      : {}),
     ...claudeToolSwitchSettings(tools),
   };
 }
@@ -4242,6 +4270,7 @@ export function claudeEffectiveQueryPolicyKey(
   mcpOverrides: {
     readonly allowedTools?: ReadonlyArray<string>;
     readonly mcpServers?: ClaudeQueryOptions["mcpServers"];
+    readonly pluginMcp?: { readonly endpoint: string; readonly authorizationHeader: string };
     readonly sdkSettings?: ClaudeSdkSettings;
     /** `runtimePolicyEnvironmentKey`: a process keeps the variables it started with. */
     readonly environmentKey?: string;
@@ -4259,6 +4288,7 @@ export function claudeEffectiveQueryPolicyKey(
         : { allowedTools: mcpOverrides.allowedTools }),
     }),
     mcpServers: mcpOverrides.mcpServers,
+    pluginMcp: mcpOverrides.pluginMcp,
     // Skill switches load at process start, so a change reopens the query.
     sdkSettings: mcpOverrides.sdkSettings,
   });
@@ -10304,6 +10334,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             if (
               !toolCall.toolName.startsWith("mcp__") ||
               toolCall.toolName.startsWith("mcp__t3-code__") ||
+              toolCall.toolName.startsWith(CLAUDE_PLUGIN_T3_MCP_TOOL_PREFIX) ||
               !claudeSupportsMcpApps(liveQuery.capabilities)
             ) {
               return undefined;
@@ -15257,6 +15288,16 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             mcpSession,
             readOnlySandbox:
               sandboxPolicyKindForClaudeRuntimePolicy(turnInput.runtimePolicy) === "readOnly",
+            usePluginMcp:
+              mcpSession !== undefined &&
+              (yield* isClaudeMcpPluginEnabled(
+                homePath,
+                turnInput.runtimePolicy.cwd,
+                adapterOptions.environment,
+              ).pipe(
+                Effect.provideService(FileSystem.FileSystem, fileSystem),
+                Effect.provideService(Path.Path, path),
+              )),
             ...(queryPolicy.allowedTools === undefined
               ? {}
               : { allowedTools: queryPolicy.allowedTools }),
@@ -15500,6 +15541,22 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               : claudeSdkLaunchArgSettings(launchArgSettings),
             mcpOverrides.sdkSettings,
           );
+          const queryEnvironment = withMcpPluginEnvironment(
+            claudeQueryEnvironment(
+              {
+                ...adapterOptions.environment,
+                ...ProviderAdapter.runtimePolicyEnvironment(turnInput.runtimePolicy),
+              },
+              turnInput.appThread,
+              turnInput.appThread.lineage.relationshipToParent === "subagent"
+                ? yield* resolveSubagentPromptCacheTtl(turnInput.runtimePolicy.cwd)
+                : undefined,
+              shouldResume,
+            ),
+            mcpOverrides.pluginMcp,
+            path,
+            hostPlatform,
+          );
           const queryOptions = makeClaudeQueryOptions({
             agentFeedback: turnInput.agentFeedback ?? "off",
             modelSelection: turnInput.modelSelection,
@@ -15518,17 +15575,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             promptSuggestions:
               !isDelegatedAppThread(turnInput.appThread) && (yield* promptSuggestionsEnabled),
             ...(sdkSettings === undefined ? {} : { sdkSettings }),
-            environment: claudeQueryEnvironment(
-              {
-                ...adapterOptions.environment,
-                ...ProviderAdapter.runtimePolicyEnvironment(turnInput.runtimePolicy),
-              },
-              turnInput.appThread,
-              turnInput.appThread.lineage.relationshipToParent === "subagent"
-                ? yield* resolveSubagentPromptCacheTtl(turnInput.runtimePolicy.cwd)
-                : undefined,
-              shouldResume,
-            ),
+            environment: queryEnvironment,
             tools: queryPolicy.tools ?? CLAUDE_CODE_PRESET_TOOLS,
             ...(mcpOverrides.allowedTools === undefined
               ? {}
