@@ -202,6 +202,11 @@ const serve = Effect.gen(function* () {
                   browserToolsAvailable: false,
                 },
               }),
+            issueBridge: () =>
+              Effect.succeed({
+                endpoint: "http://127.0.0.1/mcp",
+                authorizationHeader: `Bearer ${threadToken}`,
+              }),
             resolve: (presented) =>
               Effect.succeed(presented === threadToken ? threadScope : undefined),
             touch: () => Effect.void,

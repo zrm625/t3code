@@ -13,7 +13,11 @@ import * as CliError from "effect/cli/CliError";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 
 import packageJson from "../package.json" with { type: "json" };
-import type { acpMcpBridgeCommand, acpMcpCallCommand } from "./cli/acpMcpBridge.ts";
+import type {
+  acpMcpBridgeCommand,
+  acpMcpCallCommand,
+  mcpBridgeCommand,
+} from "./cli/acpMcpBridge.ts";
 import type { appCommand } from "./cli/app.ts";
 import type { authCommand } from "./cli/auth.ts";
 import type { browserCommand } from "./cli/browser.ts";
@@ -113,6 +117,7 @@ function makeSubcommandStub(
 
 type LoadedCliSubcommand =
   | typeof helpCommand
+  | typeof mcpBridgeCommand
   | typeof acpMcpBridgeCommand
   | typeof acpMcpCallCommand
   | typeof startCommand
@@ -162,6 +167,12 @@ function makeSubcommandEntries(
 ): ReadonlyArray<CliSubcommand | LazySubcommandDescriptor> {
   return [
     helpCommand,
+    {
+      name: "mcp-bridge",
+      description: "Bridge T3 Code's MCP endpoint to stdio for installed provider plugins.",
+      unlisted: true,
+      load: () => import("./cli/acpMcpBridge.ts").then((m) => m.mcpBridgeCommand),
+    },
     {
       name: "acp-mcp-bridge",
       description: "Bridge T3 Code's MCP endpoint to stdio for ACP agents.",

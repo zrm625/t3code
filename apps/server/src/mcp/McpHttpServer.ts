@@ -75,6 +75,7 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import {
   CODEX_DIRECT_ONLY_T3_TOOL_SET,
   MCP_DIRECT_TOOLS_HEADER,
+  MCP_NATIVE_THREAD_HEADER,
   MCP_TOOL_EXPOSURE_HEADER,
   parseMcpToolExposureMode,
 } from "@t3tools/provider-core/server/mcpSession";
@@ -442,7 +443,10 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     const authorization = request.headers.authorization;
     const token = parseBearerToken(request) ?? "";
     const invocation =
-      (yield* registry.resolve(token)) ??
+      (yield* registry.resolve(token, {
+        method: request.headers["mcp-method"],
+        nativeThreadId: request.headers[MCP_NATIVE_THREAD_HEADER],
+      })) ??
       (Option.isSome(clients) && token.length > 0
         ? yield* clients.value.authenticate(request)
         : undefined);
