@@ -81,6 +81,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as TestClock from "effect/testing/TestClock";
 
 import { attachmentRelativePath } from "../../attachmentStore.ts";
+import { T3_MCP_AUTHORIZATION_ENV } from "../../mcp/mcpPlugin.ts";
 import { EnvironmentToolkit } from "../../mcp/toolkits/environment/tools.ts";
 import { HtmlToolkit } from "../../mcp/toolkits/html/tools.ts";
 import { MessageToolkit } from "../../mcp/toolkits/message/tools.ts";
@@ -938,6 +939,21 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
     assert.deepEqual(logged.settingKeys, ["env", "showThinkingSummaries"]);
     assert.notInclude(encodeJsonString(logged), "secret-claude-token");
     assert.notInclude(encodeJsonString(logged), "secret-settings-key");
+  });
+
+  it("gives the agent feedback instructions to sessions using the MCP plugin", () => {
+    const options = ClaudeAdapter.makeClaudeQueryOptions({
+      modelSelection: {
+        instanceId: ClaudeAdapter.CLAUDE_DEFAULT_INSTANCE_ID,
+        model: "claude-opus-5-5",
+      },
+      nativeThreadId: "native-thread-claude-plugin",
+      resume: false,
+      cwd: "/workspace",
+      agentFeedback: "auto",
+      environment: { [T3_MCP_AUTHORIZATION_ENV]: "test-credential" },
+    });
+    assert.include(encodeJsonString(options.systemPrompt), "t3_feedback");
   });
 
   it("gives native subagents browser and device blocks only with the corresponding access", async () => {

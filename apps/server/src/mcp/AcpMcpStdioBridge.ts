@@ -11,6 +11,8 @@ import * as Stream from "effect/Stream";
 import { discardResponseBody, responsePayloads } from "@t3tools/shared/mcpResponsePayloads";
 
 import {
+  MCP_DIRECT_TOOLS_HEADER,
+  MCP_NATIVE_THREAD_HEADER,
   MCP_TOOL_EXPOSURE_HEADER,
   type McpToolExposureMode,
   parseMcpToolExposureMode,
@@ -54,10 +56,23 @@ interface JsonRpcEnvelope {
 
 const MCP_PROTOCOL_VERSION = "2025-06-18";
 
+const decodeNativeThreadId = Schema.decodeUnknownOption(
+  Schema.Struct({ _meta: Schema.Struct({ threadId: Schema.String }) }),
+);
+
+/** Codex names the calling thread in `_meta.threadId`; `/mcp` routes on it without reading the body. */
+function nativeThreadHeader(envelope: JsonRpcEnvelope): Record<string, string> {
+  return Option.match(decodeNativeThreadId(envelope.params), {
+    onNone: () => ({}),
+    onSome: ({ _meta }) => ({ [MCP_NATIVE_THREAD_HEADER]: _meta.threadId }),
+  });
+}
+
 export interface AcpMcpStdioBridgeOptions {
   readonly endpoint: string;
   readonly authorization: string;
   readonly toolExposure?: McpToolExposureMode | undefined;
+  readonly directTools?: boolean;
   readonly input: NodeJS.ReadableStream;
   readonly output: { write(chunk: string): unknown };
   readonly fetchImplementation?: (url: string, init?: RequestInit) => Promise<Response>;
@@ -302,11 +317,13 @@ export function runAcpMcpStdioBridge(options: AcpMcpStdioBridgeOptions): Effect.
                 ...(options.toolExposure === undefined
                   ? {}
                   : { [MCP_TOOL_EXPOSURE_HEADER]: options.toolExposure }),
+                ...(options.directTools ? { [MCP_DIRECT_TOOLS_HEADER]: "1" } : {}),
                 ...(sessionId === null ? {} : { "mcp-session-id": sessionId }),
                 ...(requestProtocolVersion === null
                   ? {}
                   : { "mcp-protocol-version": requestProtocolVersion }),
                 ...routingHeadersOf(envelope),
+                ...nativeThreadHeader(envelope),
               },
               body: line,
               signal,
@@ -434,11 +451,71 @@ async function readStdin(): Promise<string> {
   return Buffer.concat(chunks).toString("utf8");
 }
 
-/** Avoid heavy imports on the ACP first-message path. */
+const OfflineRequest = Schema.Struct({
+  id: Schema.Union([Schema.String, Schema.Number]),
+  method: Schema.String,
+  params: Schema.optional(Schema.Struct({ protocolVersion: Schema.optional(Schema.String) })),
+});
+const decodeOfflineRequest = Schema.decodeUnknownResult(Schema.fromJsonString(OfflineRequest));
+
+function offlineReply({ id, method, params }: typeof OfflineRequest.Type) {
+  if (method === "initialize") {
+    return {
+      jsonrpc: "2.0",
+      id,
+      result: {
+        protocolVersion: params?.protocolVersion ?? MCP_PROTOCOL_VERSION,
+        capabilities: { tools: {} },
+        serverInfo: { name: "t3-code", version: "offline" },
+      },
+    };
+  }
+  if (method === "tools/list") return { jsonrpc: "2.0", id, result: { tools: [] } };
+  return {
+    jsonrpc: "2.0",
+    id,
+    error: { code: -32601, message: "T3 Code did not start this session." },
+  };
+}
+
+/** A CLI that runs the plugin outside T3 Code sees a server with no tools instead of a failure. */
+export function runOfflineMcpStdioBridge(options: {
+  readonly input: NodeJS.ReadableStream;
+  readonly output: { write(chunk: string): unknown };
+}): Effect.Effect<void> {
+  return Stream.fromAsyncIterable(options.input, bridgeError).pipe(
+    Stream.map((chunk) => (typeof chunk === "string" ? Buffer.from(chunk) : chunk)),
+    Stream.decodeText(),
+    Stream.splitLines,
+    Stream.filterMap((line) => decodeOfflineRequest(line)),
+    Stream.runForEach((request) =>
+      Effect.sync(() => options.output.write(`${JSON.stringify(offlineReply(request))}\n`)),
+    ),
+    Effect.ignoreCause,
+  );
+}
+
+/** Avoid heavy imports on the ACP and plugin MCP bridge paths. */
 export async function runAcpMcpCliFastPath(
-  command: "acp-mcp-bridge" | "acp-mcp-call",
+  command: "mcp-bridge" | "acp-mcp-bridge" | "acp-mcp-call",
   args: ReadonlyArray<string>,
 ): Promise<void> {
+  if (command === "mcp-bridge") {
+    const endpoint = process.env.T3_MCP_ENDPOINT;
+    const authorization = process.env.T3_MCP_AUTHORIZATION;
+    const io = { input: process.stdin, output: process.stdout };
+    await Effect.runPromise(
+      endpoint && authorization
+        ? runAcpMcpStdioBridge({
+            endpoint,
+            authorization,
+            directTools: process.env.T3_MCP_DIRECT_TOOLS === "1",
+            ...io,
+          })
+        : runOfflineMcpStdioBridge(io),
+    );
+    return;
+  }
   const endpoint = process.env.T3_ACP_MCP_ENDPOINT;
   const authorization = process.env.T3_ACP_MCP_AUTHORIZATION;
   if (endpoint === undefined || authorization === undefined) {
