@@ -65,6 +65,7 @@ import * as McpToolAccess from "./McpToolAccess.ts";
 import * as McpToolExposure from "./McpToolExposure.ts";
 import * as ToolFailures from "./ToolFailures.ts";
 import * as McpWebhookTransport from "./McpWebhookTransport.ts";
+import { resolveMcpPluginToken } from "./mcpPlugin.ts";
 import { HTML_RENDER_TOOL_NAME } from "@t3tools/shared/htmlRender";
 import {
   compactT3McpToolOutput,
@@ -441,7 +442,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     request: HttpServerRequest.HttpServerRequest,
   ) {
     const authorization = request.headers.authorization;
-    const token = parseBearerToken(request) ?? "";
+    const token = yield* resolveMcpPluginToken(parseBearerToken(request) ?? "", request.headers);
     const invocation =
       (yield* registry.resolve(token)) ??
       (Option.isSome(clients) && token.length > 0
