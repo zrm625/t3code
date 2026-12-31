@@ -5,6 +5,7 @@ import {
   remoteSchemeForEditor,
 } from "@t3tools/contracts/editor";
 import type { SystemSettingsPane } from "@t3tools/contracts/ipc";
+import { readPairingAppLink } from "@t3tools/shared/remote";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -58,6 +59,7 @@ export function parseSafeExternalUrl(rawUrl: unknown): Option.Option<string> {
     const url = new URL(rawUrl);
     return SAFE_WEB_PROTOCOLS.has(url.protocol) ||
       isAppLaunchUrl(url) ||
+      readPairingAppLink(url.href) !== null ||
       isRemoteEditorUrl(url) ||
       isLocalEditorFileUrl(url)
       ? Option.some(url.href)

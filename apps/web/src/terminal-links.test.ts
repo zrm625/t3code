@@ -23,6 +23,10 @@ describe("extractTerminalLinks", () => {
     ["[docs](https://example.com/a?b=1#c) more", ["https://example.com/a?b=1#c"]],
     ["on http://[::1]:3000/", ["http://[::1]:3000/"]],
     ["https://example.com/a。次", ["https://example.com/a"]],
+    [
+      "App link: t3code://pair?pairingUrl=https%3A%2F%2Fbox.example.ts.net%2Fpair%23token%3DABC",
+      ["t3code://pair?pairingUrl=https%3A%2F%2Fbox.example.ts.net%2Fpair%23token%3DABC"],
+    ],
   ])("finds the URLs in %j", (line, urls) => {
     const links = extractTerminalLinks(line);
     expect(links.map((link) => link.text)).toEqual(urls);

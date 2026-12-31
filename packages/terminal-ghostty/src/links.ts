@@ -32,10 +32,13 @@ export interface WrappedTerminalLinkLine {
 
 // Persian and other scripts join letters with zero-width characters.
 const WORD = String.raw`\p{L}\p{M}\p{N}_\u200C\u200D`;
+// `t3 pair` prints a `t3code://pair` link for the app.
+const URL_START = String.raw`(?:https?://|t3code(?:-[a-z]+)?://pair\?)`;
 const URL_PATTERN = new RegExp(
-  String.raw`https?://(?:[${WORD}\-.~:/?#@!$&*+,;=%]|\([^\s()]*\)|\[[^\s[\]]*\])+(?<![.,:;!?*])`,
+  String.raw`${URL_START}(?:[${WORD}\-.~:/?#@!$&*+,;=%]|\([^\s()]*\)|\[[^\s[\]]*\])+(?<![.,:;!?*])`,
   "giu",
 );
+const TERMINAL_URL = new RegExp(`^${URL_START}`, "iu");
 const FILE_URL_PATTERN = /file:\/\/[^\s"'`<>()]+(?<![.,:;!?*])/giu;
 
 const FIRST_CHAR = String.raw`[${WORD}.~@$+\-]`;
@@ -99,7 +102,7 @@ export function extractTerminalLinks(line: string): TerminalLinkMatch[] {
 }
 
 export function isTerminalUrl(value: string): boolean {
-  return /^https?:\/\//iu.test(value);
+  return TERMINAL_URL.test(value);
 }
 
 /**

@@ -6,6 +6,7 @@ import type {
 } from "@t3tools/contracts/ipc";
 import { getMessages, msg } from "gt-react";
 
+import { readPairingAppLink } from "@t3tools/shared/remote";
 import { isWebUrl } from "@t3tools/shared/url";
 import { requestConfirmDialog } from "./confirmDialog";
 import { dismissContextMenu, showContextMenuFallback } from "./contextMenuFallback";
@@ -35,6 +36,13 @@ export function createLocalApi(): LocalApi {
           return;
         }
 
+        if (readPairingAppLink(url) !== null) {
+          // The system hands this link to the desktop app, so it needs no tab.
+          const appLink = document.createElement("a");
+          appLink.href = url;
+          appLink.click();
+          return;
+        }
         if (!isWebUrl(url)) throw new Error(m(msg("Unable to open link.")));
         // `noopener` makes open() return null even on success, so open a blank tab to detect a
         // blocked pop-up, then navigate it through a `noreferrer` link to keep our origin private.

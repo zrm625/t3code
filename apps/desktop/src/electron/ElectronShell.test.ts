@@ -40,6 +40,20 @@ describe("ElectronShell", () => {
     }).pipe(Effect.provide(ElectronShell.layer)),
   );
 
+  it.effect("opens pairing app links but no other link to the app", () =>
+    Effect.gen(function* () {
+      openExternalMock.mockResolvedValue(undefined);
+
+      const pairing = "t3code://pair?pairingUrl=https%3A%2F%2Fbox.example%2Fpair%23token%3DABC";
+      const urls = [pairing, "t3code://pair", "t3code://app/settings", "t3code://new?prompt=hi"];
+      const electronShell = yield* ElectronShell.ElectronShell;
+      const results = yield* Effect.forEach(urls, (url) => electronShell.openExternal(url));
+
+      assert.deepEqual(results, [true, false, false, false]);
+      assert.deepEqual(openExternalMock.mock.calls, [[pairing]]);
+    }).pipe(Effect.provide(ElectronShell.layer)),
+  );
+
   it.effect("opens local editor file deep links", () =>
     Effect.gen(function* () {
       openExternalMock.mockResolvedValue(undefined);
